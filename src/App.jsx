@@ -7,6 +7,7 @@ import {
   RotateCcw,
   Sparkles,
   Sun,
+  Trash2,
 } from "lucide-react";
 import { INITIAL_EXPENSES } from "./data/sampleExpenses";
 import { exportToCSV } from "./utils/format";
@@ -132,6 +133,20 @@ export default function App() {
     showToast("Data direset ke contoh awal");
   };
 
+  const handleClearAll = () => {
+    const confirmed = window.confirm(
+      "Yakin ingin mengosongkan semua data pengeluaran dan mereset budget ke Rp0?"
+    );
+    if (!confirmed) return;
+
+    setExpenses([]);
+    setBudget(0);
+    setEditingItem(null);
+    setSearch("");
+    setSelectedCategory("Semua");
+    showToast("Semua data berhasil dikosongkan");
+  };
+
   const buttonClass =
     "inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm font-medium text-slate-700 transition hover:bg-slate-50 active:scale-[0.98] dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800";
 
@@ -179,6 +194,14 @@ export default function App() {
               className={buttonClass}
             >
               <RotateCcw className="h-4 w-4" /> Reset Contoh
+              
+            </button>
+            <button
+              type="button"
+              onClick={handleClearAll}
+              className="inline-flex items-center gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3.5 py-2 text-sm font-medium text-rose-700 transition hover:bg-rose-100 active:scale-[0.98] dark:border-rose-900 dark:bg-rose-950/50 dark:text-rose-300 dark:hover:bg-rose-900/60"
+            >
+              <Trash2 className="h-4 w-4" /> Bersihkan Semua
             </button>
           </div>
         </header>
