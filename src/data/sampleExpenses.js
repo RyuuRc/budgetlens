@@ -17,3 +17,19 @@ export const CATEGORIES = [
 ];
 
 export const CYCLES = ["Bulanan", "Mingguan", "Sekali"];
+
+export const CATEGORY_COLORS = {
+  Langganan: "#4f46e5",
+  Konsumsi: "#0ea5e9",
+  Utilitas: "#10b981",
+  Transportasi: "#f59e0b",
+  Lainnya: "#ec4899",
+};
+
+export const CATEGORY_BADGE_STYLES = {
+  Langganan: "bg-indigo-50 text-indigo-700 border-indigo-200 dark:bg-indigo-950/60 dark:text-indigo-300 dark:border-indigo-800",
+  Konsumsi: "bg-sky-50 text-sky-700 border-sky-200 dark:bg-sky-950/60 dark:text-sky-300 dark:border-sky-800",
+  Utilitas: "bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800",
+  Transportasi: "bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-800",
+  Lainnya: "bg-pink-50 text-pink-700 border-pink-200 dark:bg-pink-950/60 dark:text-pink-300 dark:border-pink-800",
+};
