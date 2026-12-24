@@ -3,33 +3,32 @@ import {
   AlertTriangle,
   CheckCircle2,
   Download,
+  LogOut,
   Moon,
   RotateCcw,
   Sparkles,
   Sun,
   Trash2,
 } from "lucide-react";
+import { supabase } from "./lib/supabase";
 import { INITIAL_EXPENSES } from "./data/sampleExpenses";
 import { exportToCSV } from "./utils/format";
+import AuthForm from "./components/AuthForm";
 import SummaryCards from "./components/SummaryCards";
 import ExpenseForm from "./components/ExpenseForm";
 import ExpenseTable from "./components/ExpenseTable";
 import Charts from "./components/Charts";
 
 export default function App() {
-  const [expenses, setExpenses] = useState(() => {
-    const saved = localStorage.getItem("expenses_data");
-    return saved ? JSON.parse(saved) : INITIAL_EXPENSES;
-  });
+  const [session, setSession] = useState(null);
+  const [authLoading, setAuthLoading] = useState(true);
+  const [dataLoading, setDataLoading] = useState(false);
 
-  const [budget, setBudget] = useState(() => {
-    const saved = localStorage.getItem("monthly_budget");
-    return saved ? Number(saved) : 1000000;
-  });
-
-  const [darkMode, setDarkMode] = useState(() => {
-    return localStorage.getItem("budgetlens_theme") === "dark";
-  });
+  const [expenses, setExpenses] = useState([]);
+  const [budget, setBudget] = useState(1000000);
+  const [darkMode, setDarkMode] = useState(
+    () => localStorage.getItem("budgetlens_theme") === "dark"
+  );
 
   const [search, setSearch] = useState("");
   const [selectedCategory, setSelectedCategory] = useState("Semua");
@@ -38,17 +37,59 @@ export default function App() {
   const toastTimer = useRef(null);
 
   useEffect(() => {
-    localStorage.setItem("expenses_data", JSON.stringify(expenses));
-  }, [expenses]);
-
-  useEffect(() => {
-    localStorage.setItem("monthly_budget", String(budget));
-  }, [budget]);
-
-  useEffect(() => {
     localStorage.setItem("budgetlens_theme", darkMode ? "dark" : "light");
     document.documentElement.classList.toggle("dark", darkMode);
   }, [darkMode]);
+
+  // Listen to auth state changes
+  useEffect(() => {
+    supabase.auth.getSession().then(({ data: { session } }) => {
+      setSession(session);
+      setAuthLoading(false);
+    });
+
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((_event, session) => {
+      setSession(session);
+    });
+
+    return () => subscription.unsubscribe();
+  }, []);
+
+  // Load user's expenses & budget when signed in
+  useEffect(() => {
+    if (!session?.user) {
+      setExpenses([]);
+      return;
+    }
+
+    const fetchData = async () => {
+      setDataLoading(true);
+      const userId = session.user.id;
+
+      const [expRes, setRes] = await Promise.all([
+        supabase
+          .from("expenses")
+          .select("*")
+          .eq("user_id", userId)
+          .order("date", { ascending: false }),
+        supabase
+          .from("user_settings")
+          .select("monthly_budget")
+          .eq("user_id", userId)
+          .maybeSingle(),
+      ]);
+
+      if (!expRes.error) setExpenses(expRes.data || []);
+      if (!setRes.error && setRes.data) {
+        setBudget(Number(setRes.data.monthly_budget));
+      }
+      setDataLoading(false);
+    };
+
+    fetchData();
+  }, [session]);
 
   const showToast = (message) => {
     setToast(message);
@@ -56,8 +97,109 @@ export default function App() {
     toastTimer.current = setTimeout(() => setToast(null), 2500);
   };
 
+  const handleBudgetChange = async (newBudget) => {
+    setBudget(newBudget);
+    if (!session?.user) return;
+    await supabase.from("user_settings").upsert({
+      user_id: session.user.id,
+      monthly_budget: newBudget,
+    });
+  };
+
+  const handleSaveExpense = async (item) => {
+    const userId = session.user.id;
+    const payload = {
+      user_id: userId,
+      name: item.name,
+      amount: item.amount,
+      category: item.category,
+      cycle: item.cycle,
+      date: item.date,
+    };
+
+    if (editingItem) {
+      const { data, error } = await supabase
+        .from("expenses")
+        .update(payload)
+        .eq("id", editingItem.id)
+        .select()
+        .single();
+      if (!error && data) {
+        setExpenses((prev) =>
+          prev.map((old) => (old.id === data.id ? data : old))
+        );
+        setEditingItem(null);
+        showToast("Pengeluaran berhasil diperbarui");
+      }
+    } else {
+      const { data, error } = await supabase
+        .from("expenses")
+        .insert(payload)
+        .select()
+        .single();
+      if (!error && data) {
+        setExpenses((prev) => [data, ...prev]);
+        showToast("Pengeluaran baru ditambahkan");
+      }
+    }
+  };
+
+  const handleDeleteExpense = async (id) => {
+    const { error } = await supabase.from("expenses").delete().eq("id", id);
+    if (!error) {
+      setExpenses((prev) => prev.filter((item) => item.id !== id));
+      if (editingItem?.id === id) setEditingItem(null);
+      showToast("Pengeluaran dihapus");
+    }
+  };
+
+  const handleResetDemo = async () => {
+    const userId = session.user.id;
+    await supabase.from("expenses").delete().eq("user_id", userId);
+
+    const rows = INITIAL_EXPENSES.map(({ name, amount, category, cycle, date }) => ({
+      user_id: userId,
+      name,
+      amount,
+      category,
+      cycle,
+      date,
+    }));
+
+    const { data, error } = await supabase.from("expenses").insert(rows).select();
+    if (!error) setExpenses(data || []);
+
+    await handleBudgetChange(1000000);
+    setEditingItem(null);
+    setSearch("");
+    setSelectedCategory("Semua");
+    showToast("Data direset ke contoh awal");
+  };
+
+  const handleClearAll = async () => {
+    const confirmed = window.confirm(
+      "Yakin ingin mengosongkan semua data pengeluaran dan mereset budget ke Rp0?"
+    );
+    if (!confirmed) return;
+
+    await supabase.from("expenses").delete().eq("user_id", session.user.id);
+    setExpenses([]);
+    await handleBudgetChange(0);
+    setEditingItem(null);
+    setSearch("");
+    setSelectedCategory("Semua");
+    showToast("Semua data berhasil dikosongkan");
+  };
+
+  const handleLogout = async () => {
+    await supabase.auth.signOut();
+    setEditingItem(null);
+    setSearch("");
+    setSelectedCategory("Semua");
+  };
+
   const totalSpend = useMemo(
-    () => expenses.reduce((sum, item) => sum + item.amount, 0),
+    () => expenses.reduce((sum, item) => sum + Number(item.amount), 0),
     [expenses]
   );
 
@@ -65,7 +207,7 @@ export default function App() {
 
   const categoryData = useMemo(() => {
     const grouped = expenses.reduce((acc, item) => {
-      acc[item.category] = (acc[item.category] || 0) + item.amount;
+      acc[item.category] = (acc[item.category] || 0) + Number(item.amount);
       return acc;
     }, {});
     return Object.entries(grouped)
@@ -77,12 +219,11 @@ export default function App() {
     ? { name: categoryData[0].name, amount: categoryData[0].value }
     : { name: "-", amount: 0 };
 
-  // Auto-generated one-line insight
   const insightText = useMemo(() => {
     if (totalSpend === 0) return "Belum ada pengeluaran yang tercatat bulan ini.";
     const subSpend = expenses
       .filter((e) => e.category === "Langganan")
-      .reduce((sum, e) => sum + e.amount, 0);
+      .reduce((sum, e) => sum + Number(e.amount), 0);
     if (subSpend > 0) {
       const subShare = Math.round((subSpend / totalSpend) * 100);
       return `Langganan rutin menyumbang ${subShare}% dari total pengeluaranmu bulan ini.`;
@@ -100,52 +241,17 @@ export default function App() {
     });
   }, [expenses, search, selectedCategory]);
 
-  const handleSaveExpense = (item) => {
-    if (editingItem) {
-      setExpenses((prev) =>
-        prev.map((old) => (old.id === item.id ? item : old))
-      );
-      setEditingItem(null);
-      showToast("Pengeluaran berhasil diperbarui");
-    } else {
-      setExpenses((prev) => [item, ...prev]);
-      showToast("Pengeluaran baru ditambahkan");
-    }
-  };
-
-  const handleDeleteExpense = (id) => {
-    setExpenses((prev) => prev.filter((item) => item.id !== id));
-    if (editingItem?.id === id) setEditingItem(null);
-    showToast("Pengeluaran dihapus");
-  };
-
-  const handleExport = () => {
-    exportToCSV(expenses);
-    showToast("Berhasil export ke CSV");
-  };
-
-  const handleResetDemo = () => {
-    setExpenses(INITIAL_EXPENSES);
-    setBudget(1000000);
-    setEditingItem(null);
-    setSearch("");
-    setSelectedCategory("Semua");
-    showToast("Data direset ke contoh awal");
-  };
-
-  const handleClearAll = () => {
-    const confirmed = window.confirm(
-      "Yakin ingin mengosongkan semua data pengeluaran dan mereset budget ke Rp0?"
+  if (authLoading) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-slate-50 text-sm text-slate-500 dark:bg-slate-950 dark:text-slate-400">
+        Memuat BudgetLens...
+      </div>
     );
-    if (!confirmed) return;
+  }
 
-    setExpenses([]);
-    setBudget(0);
-    setEditingItem(null);
-    setSearch("");
-    setSelectedCategory("Semua");
-    showToast("Semua data berhasil dikosongkan");
-  };
+  if (!session) {
+    return <AuthForm darkMode={darkMode} />;
+  }
 
   const buttonClass =
     "inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm font-medium text-slate-700 transition hover:bg-slate-50 active:scale-[0.98] dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800";
@@ -160,11 +266,11 @@ export default function App() {
               BudgetLens
             </h1>
             <p className="text-sm text-slate-500 dark:text-slate-400">
-              Visualisasi langganan dan pengeluaran bulananmu dengan rapi.
+              Masuk sebagai <span className="font-medium">{session.user.email}</span>
             </p>
             <p className="mt-1.5 inline-flex items-center gap-1.5 text-xs font-medium text-indigo-600 dark:text-indigo-400">
               <Sparkles className="h-3.5 w-3.5" />
-              {insightText}
+              {dataLoading ? "Menyinkronkan data..." : insightText}
             </p>
           </div>
 
@@ -172,7 +278,6 @@ export default function App() {
             <button
               type="button"
               onClick={() => setDarkMode((prev) => !prev)}
-              title={darkMode ? "Mode Terang" : "Mode Gelap"}
               className={buttonClass}
             >
               {darkMode ? (
@@ -185,23 +290,28 @@ export default function App() {
                 </>
               )}
             </button>
-            <button type="button" onClick={handleExport} className={buttonClass}>
-              <Download className="h-4 w-4" /> Export CSV
-            </button>
             <button
               type="button"
-              onClick={handleResetDemo}
+              onClick={() => {
+                exportToCSV(expenses);
+                showToast("Berhasil export ke CSV");
+              }}
               className={buttonClass}
             >
+              <Download className="h-4 w-4" /> Export CSV
+            </button>
+            <button type="button" onClick={handleResetDemo} className={buttonClass}>
               <RotateCcw className="h-4 w-4" /> Reset Contoh
-              
             </button>
             <button
               type="button"
               onClick={handleClearAll}
               className="inline-flex items-center gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3.5 py-2 text-sm font-medium text-rose-700 transition hover:bg-rose-100 active:scale-[0.98] dark:border-rose-900 dark:bg-rose-950/50 dark:text-rose-300 dark:hover:bg-rose-900/60"
             >
-              <Trash2 className="h-4 w-4" /> Bersihkan Semua
+              <Trash2 className="h-4 w-4" /> Kosongkan Data
+            </button>
+            <button type="button" onClick={handleLogout} className={buttonClass}>
+              <LogOut className="h-4 w-4" /> Keluar
             </button>
           </div>
         </header>
@@ -231,15 +341,13 @@ export default function App() {
           </div>
         )}
 
-        {/* KPI Cards */}
         <SummaryCards
           totalSpend={totalSpend}
           budget={budget}
-          onBudgetChange={setBudget}
+          onBudgetChange={handleBudgetChange}
           topCategory={topCategory}
         />
 
-        {/* Charts */}
         <Charts
           categoryData={categoryData}
           totalSpend={totalSpend}
@@ -247,7 +355,6 @@ export default function App() {
           darkMode={darkMode}
         />
 
-        {/* Form & Table */}
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
           <div className="lg:col-span-1">
             <ExpenseForm
@@ -270,7 +377,6 @@ export default function App() {
         </div>
       </div>
 
-      {/* Toast Notification */}
       {toast && (
         <div className="fixed bottom-5 right-5 z-50 flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-900 px-4 py-2.5 text-sm font-medium text-white shadow-lg dark:border-slate-700 dark:bg-slate-800">
           <CheckCircle2 className="h-4 w-4 text-emerald-400" />
